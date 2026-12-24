@@ -1,0 +1,41 @@
+name: mesh release from a build run
+run-name: release rn-sdk-5.7.0-mesh.12
+
+# Publishes the files an earlier build run kept as an artifact as a GitHub
+# Release, after checking each sha256. The run, tag, target commit and hashes
+# are the values below; editing this file on a claude/ branch runs it.
+
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/mesh-release-from-run.yml']
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: xmtp-react-native-sdk-mesh
+          path: out
+          run-id: 51470801890
+          github-token: ${{ github.token }}
+      - name: Check the hashes and create the release
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c - <<'SUMS'
+          7fa2efd8ae3a37da37ed7bcb3e57dffe9636e0278e38c63fedc69921779660ca  xmtp-react-native-sdk-mesh.tgz
+          SUMS
+          gh release create "rn-sdk-5.7.0-mesh.12" -R "$GITHUB_REPOSITORY" --target "c66a099965bcc8f7d4141596be826376161dfa78" --title "rn-sdk-5.7.0-mesh.12" \
+            --notes "Built by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/51470801890" \
+            xmtp-react-native-sdk-mesh.tgz
