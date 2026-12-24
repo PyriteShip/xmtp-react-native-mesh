@@ -1,0 +1,98 @@
+name: mesh SDK tarball
+run-name: mesh SDK tarball ${{ inputs.ref || 'xmtp-mesh/rn-sdk' }}
+
+# Packs this fork with dev/pack-for-app, the same script a developer runs, and
+# keeps xmtp-react-native-sdk-mesh.tgz as a run artifact. With `tag` set it also
+# publishes the tarball as that GitHub Release, which is where pyrite-chat's
+# mobile/mesh-artifacts.json fetches it from. The pack is reproducible: the same
+# commit gives the same bytes, so a pinned sha256 stays valid across rebuilds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to pack
+        required: true
+        default: xmtp-mesh/rn-sdk
+        type: string
+      tag:
+        description: Release tag to publish as, e.g. rn-sdk-5.7.0-mesh.12 (empty = artifact only)
+        required: false
+        default: ''
+        type: string
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/mesh-sdk-tarball.yml']
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  pack:
+    name: pack the tarball
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.pack.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || 'xmtp-mesh/rn-sdk' }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      # The tree carries a node_modules symlink to a developer's checkout; yarn
+      # needs a real directory there.
+      - name: Drop the node_modules symlink
+        run: if [ -L node_modules ]; then rm node_modules; fi
+
+      - name: Pack
+        id: pack
+        run: |
+          dev/pack-for-app "$PWD/out"
+          (cd out && sha256sum xmtp-react-native-sdk-mesh.tgz | tee SHA256SUMS)
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          {
+            echo "### xmtp-react-native-sdk-mesh.tgz"
+            echo "Packed from \`$(git rev-parse HEAD)\`"
+            echo '```'
+            cat out/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the tarball
+        uses: actions/upload-artifact@v6
+        with:
+          name: xmtp-react-native-sdk-mesh
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: publish the GitHub Release
+    needs: pack
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: xmtp-react-native-sdk-mesh
+          path: out
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ needs.pack.outputs.sha }}
+        run: |
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$SHA" --title "$TAG" \
+            --notes "Packed by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            out/xmtp-react-native-sdk-mesh.tgz
